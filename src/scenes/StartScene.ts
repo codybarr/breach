@@ -5,6 +5,7 @@ import { ALL_CARDS, INDEX_CARDS } from '../engine/cards';
 import { compact, touch } from '../mobile';
 import { CardView } from '../render/cardView';
 import { CardInspector } from '../render/inspector';
+import type { SharedPool } from '../engine/pools';
 import { pools } from '../pools';
 import { PoolEditor } from './PoolEditor';
 import { RULES } from './reference';
@@ -71,13 +72,13 @@ export class StartScene implements SceneLike {
   private indexButtons: Button[] = [];
   private rulesBack!: Button;
 
-  constructor(private stage: Stage, private opts: { difficulty: Difficulty; onStart: (d: Difficulty) => void; onLan: () => void; openPools?: boolean }) {
+  constructor(private stage: Stage, private opts: { difficulty: Difficulty; onStart: (d: Difficulty) => void; onLan: () => void; onImport: (p: SharedPool) => void; openPools?: boolean }) {
     stage.bg.setIntensity(1);
     this.diffIdx = Math.max(0, DIFFICULTIES.findIndex((d) => d.id === opts.difficulty));
     this.root.add(this.menu, this.options, this.index, this.rules);
     this.inspector = new CardInspector(stage);
     this.root.add(this.inspector.root);
-    this.poolEditor = new PoolEditor(stage, this.inspector, () => this.leaveSubpage());
+    this.poolEditor = new PoolEditor(stage, this.inspector, () => this.leaveSubpage(), opts.onImport);
     this.root.add(this.poolEditor.root);
 
     // Drifting background cards.

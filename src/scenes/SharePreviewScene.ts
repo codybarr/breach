@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sfx } from '../audio/sfx';
 import type { SharedPool } from '../engine/pools';
-import { compact, touch } from '../mobile';
+import { compact, installed, ios, promptText, touch } from '../mobile';
 import { CardView } from '../render/cardView';
 import { CardInspector } from '../render/inspector';
 import { VH, type SceneLike, type Stage } from '../render/stage';
@@ -31,8 +31,11 @@ export class SharePreviewScene implements SceneLike {
   private inspector: CardInspector;
   private focus = 0;
 
-  /** `shared` is null when the link didn't decode. `onDone(saved)` leaves the preview. */
-  constructor(private stage: Stage, private shared: SharedPool | null, private onDone: (saved: boolean) => void) {
+  /**
+   * `shared` is null when the link didn't decode. `onDone(saved)` leaves the preview.
+   * `link` is the share URL when this was opened from one (not pasted into IMPORT).
+   */
+  constructor(private stage: Stage, private shared: SharedPool | null, private onDone: (saved: boolean) => void, private link?: string) {
     stage.bg.setIntensity(0.8);
     this.inspector = new CardInspector(stage);
 
@@ -46,8 +49,11 @@ export class SharePreviewScene implements SceneLike {
     });
     name.at(800, L.name.y, 10);
     const existing = shared && pools.findShared(shared);
+    // iOS opens links in Safari, whose storage the home-screen app can't see: point them at IMPORT.
+    const appHint = !!shared && !!link && ios && !installed;
     const subText = !shared
       ? 'this share link is damaged or out of date'
+      : appHint ? 'using the home-screen app? COPY LINK, then open BREACH: CARD POOLS > IMPORT'
       : existing ? `you already have these 10 programs as ${existing.name}` : 'someone shared 10 programs with you';
     const sub = new Label(1200, L.sub.size * 1.6, subText, { size: L.sub.size, align: 'center', color: COLOR.mid, glow: 0 });
     sub.at(800, L.sub.y, 10);
@@ -69,14 +75,19 @@ export class SharePreviewScene implements SceneLike {
       this.root.add(v.group);
     });
 
-    const mk = (label: string, color: string, x: number, fn: () => void) => {
-      const b = new Button(L.btn.w, L.btn.h, { label, color, fontSize: L.btn.font });
+    const mk = (label: string, color: string, x: number, fn: () => void, w = L.btn.w) => {
+      const b = new Button(w, L.btn.h, { label, color, fontSize: L.btn.font });
       b.onClick = fn;
       b.at(x, L.btn.y, 20);
       this.buttons.push(b);
       this.root.add(b.mesh);
     };
-    if (shared) {
+    if (shared && appHint) {
+      const step = L.btn.gap * 1.6, w = Math.min(L.btn.w, step - 30);
+      mk(existing ? 'USE IT' : 'SAVE HERE', COLOR.green, 800 - step, () => this.save(), w);
+      mk('COPY LINK', COLOR.amber, 800, () => void this.copyLink(), w);
+      mk('NO THANKS', COLOR.cyan, 800 + step, () => this.onDone(false), w);
+    } else if (shared) {
       mk(existing ? 'USE IT' : 'SAVE TO MY POOLS', COLOR.green, 800 - L.btn.gap, () => this.save());
       mk('NO THANKS', COLOR.cyan, 800 + L.btn.gap, () => this.onDone(false));
     } else {
@@ -92,6 +103,17 @@ export class SharePreviewScene implements SceneLike {
     sfx.boot();
     this.stage.pulseGlitch(0.6);
     this.onDone(true);
+  }
+
+  private async copyLink() {
+    if (!this.link) return;
+    try {
+      await navigator.clipboard.writeText(this.link);
+      sfx.coin();
+      this.buttons[1].set({ label: 'COPIED', color: COLOR.green });
+    } catch {
+      promptText({ title: 'SHARE LINK', value: this.link, maxLength: this.link.length, clean: (s) => s, onDone: () => {} });
+    }
   }
 
   private setFocus(i: number) {

@@ -16,9 +16,12 @@ export const touch = matchMedia('(pointer: coarse)').matches;
 /** A phone: small enough that the game swaps to its enlarged touch layout. Tablets keep the full one. */
 export const compact = touch && Math.min(screen.width, screen.height) <= 500;
 const landscapeMq = matchMedia('(orientation: landscape)');
-const installed =
+/** Running as the home-screen / installed app rather than in a browser tab. */
+export const installed =
   matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
+/** iPhone or iPad (iPadOS reports itself as a Mac with touch). */
+export const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
 
 export function setupMobile() {

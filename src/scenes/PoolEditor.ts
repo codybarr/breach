@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sfx } from '../audio/sfx';
 import { INDEX_CARDS } from '../engine/cards';
-import { POOL_NAME_MAX, POOL_SIZE, cleanPoolName, encodeShare, poolKingdom } from '../engine/pools';
+import { POOL_NAME_MAX, POOL_SIZE, cleanPoolName, decodeShare, encodeShare, poolKingdom, shareTokenFrom, type SharedPool } from '../engine/pools';
 import { compact, promptText, touch } from '../mobile';
 import { CardView } from '../render/cardView';
 import type { CardInspector, InspectAction } from '../render/inspector';
@@ -17,14 +17,14 @@ const L = compact
     x: (col: number) => 155 + col * 215, y: (row: number) => 590 - row * 245,
     pick: { y: 775, h: 80, arrowW: 140, nameW: 760, gap: 470, size: 40 },
     status: { y: 200, w: 1500, h: 32, size: 22 },
-    bar: { y: 125, w: 185, h: 90, font: 24, x: (i: number) => 110 + i * 197 },
+    bar: { y: 125, w: 166, h: 90, font: 22, x: (i: number) => 100 + i * 175 },
   }
   : {
     perPage: 21, cols: 7, s: 0.82, hoverS: 1.5,
     x: (col: number) => 800 + (col - 3) * 150, y: (row: number) => 640 - row * 180,
     pick: { y: 790, h: 46, arrowW: 60, nameW: 420, gap: 260, size: 30 },
     status: { y: 150, w: 1300, h: 24, size: 15 },
-    bar: { y: 70, w: 165, h: 46, font: undefined, x: (i: number) => 170 + i * 180 },
+    bar: { y: 70, w: 150, h: 46, font: undefined, x: (i: number) => 152 + i * 162 },
   };
 const PAGES = Math.ceil(PROGRAMS.length / L.perPage);
 const NOT_IN_POOL = 0.32;
@@ -60,7 +60,8 @@ export class PoolEditor {
   private flashColor: string = COLOR.red;
   private flashLife = 0;
 
-  constructor(private stage: Stage, private inspector: CardInspector, private onBack: () => void) {
+  /** `onImport` previews a pasted pool (the share screen), then comes back here. */
+  constructor(private stage: Stage, private inspector: CardInspector, private onBack: () => void, private onImport: (p: SharedPool) => void) {
     if (!compact) {
       const head = new Label(800, 50, 'CARD POOLS', { size: 46, font: TITLE_FONT, align: 'center', color: COLOR.green, glow: 14 });
       head.at(800, 858, 10);
@@ -94,6 +95,7 @@ export class PoolEditor {
     mk('PAGE >', () => this.stepPage(1));
     mk('NEW', () => this.newPool());
     this.copyBtn = mk('COPY', () => this.copy());
+    mk('IMPORT', () => this.import());
     this.renameBtn = mk('RENAME', () => this.rename());
     this.deleteBtn = mk('DELETE', () => this.remove());
     this.shareBtn = mk('SHARE', () => void this.share());
@@ -204,6 +206,22 @@ export class PoolEditor {
   private copy() {
     const p = this.pool;
     if (p) this.add(`${p.name.slice(0, POOL_NAME_MAX - 2)} 2`, p.cards);
+  }
+
+  /** Paste a share link: the way in for the iOS home-screen app, which can't open links itself. */
+  private import() {
+    promptText({
+      title: 'PASTE A SHARE LINK',
+      value: '',
+      maxLength: 400,
+      clean: (s) => s,
+      onDone: (text) => {
+        if (!text.trim()) return;
+        const shared = decodeShare(shareTokenFrom(text));
+        if (shared) this.onImport(shared);
+        else this.flash("that isn't a card pool link");
+      },
+    });
   }
 
   private rename() {

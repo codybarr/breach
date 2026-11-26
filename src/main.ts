@@ -2,7 +2,7 @@ import type { Difficulty } from './engine/ai';
 import { warmCardTextures } from './render/cardArt';
 import { Stage } from './render/stage';
 import { NetClient, session } from './net/client';
-import { decodeShare } from './engine/pools';
+import { decodeShare, type SharedPool } from './engine/pools';
 import { setupMobile } from './mobile';
 import { pools } from './pools';
 import type { MatchStart } from './net/protocol';
@@ -27,7 +27,9 @@ async function boot() {
   let difficulty: Difficulty = 'normal';
 
   const menu = (openPools: boolean) =>
-    stage.setScene(new StartScene(stage, { difficulty, onStart: (d) => { difficulty = d; goGame(); }, onLan: goLobby, openPools }));
+    stage.setScene(new StartScene(stage, { difficulty, onStart: (d) => { difficulty = d; goGame(); }, onLan: goLobby, onImport, openPools }));
+  // A pool pasted into the editor gets the same preview as a link; either answer returns to the editor.
+  const onImport = (shared: SharedPool) => stage.setScene(new SharePreviewScene(stage, shared, () => menu(true)));
   const goMenu = () => menu(false);
   const goGame = () =>
     stage.setScene(new GameScene(stage, { difficulty, kingdom: pools.active().kingdom, onExit: goMenu, onRestart: goGame }));
@@ -38,8 +40,9 @@ async function boot() {
   // /share/{token} previews a shared pool; drop the path so a reload doesn't reopen it.
   const share = location.pathname.match(/^\/share\/([^/]+)\/?$/);
   if (share) {
+    const link = location.href;
     history.replaceState(null, '', '/');
-    stage.setScene(new SharePreviewScene(stage, decodeShare(share[1]), (saved) => menu(saved)));
+    stage.setScene(new SharePreviewScene(stage, decodeShare(share[1]), (saved) => menu(saved), link));
   } else {
     goMenu();
     resumeLanMatch(goNetGame);

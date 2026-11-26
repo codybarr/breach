@@ -28,31 +28,70 @@ export interface SharedPool {
   cards: string[];
 }
 
-const SHARE_VERSION = '1';
+/**
+ * Permanent share code for each program: its index here. APPEND ONLY.
+ * New programs go on the end; a removed program's slot stays as-is so its
+ * code is never reused (a link naming it just stops decoding). Never
+ * reorder: that would silently change what existing links mean.
+ */
+export const SHARE_CODES: readonly string[] = [
+  'fork', 'overclock', 'scriptkiddie', 'firewall', 'garbagecollector', 'defrag', 'packetsniffer', 'trojan',
+  'ddos', 'botnet', 'serverrack', 'l2cache', 'cryptominer', 'backdoor', 'patch', 'antivirus',
+  'phishing', 'rootkit', 'zeroday', 'honeypot', 'compiler', 'recursion', 'encryption', 'helloworld',
+  'loadbalancer', 'gitstash', 'intern', 'rubberduck', 'bugbounty', 'cronjob', 'backup', 'raidarray',
+  'exitscam', 'container', 'cloudcompute', 'sudo', 'orchestrator', 'bruteforce', 'worm', 'sqlinjection',
+  'keylogger', 'bufferoverflow', 'logicbomb', 'socialengineering', 'ransomware', 'mitm', 'twofactor', 'captcha',
+  'vpn', 'watchdog', 'airgap', 'tripwire', 'sandbox',
+];
+
+const SHARE_VERSION = '2';
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** Each card is 2 base64url chars (12 bits), so up to 4096 codes. */
+const CODE_LEN = 2;
+const CARDS_LEN = POOL_SIZE * CODE_LEN;
+const CODE_OF = new Map(SHARE_CODES.map((id, i) => [id, i]));
 
 /**
- * A pool as a URL-safe token for /share/{token}: a version digit, then
- * base64url of "NAME:id.id.id...". Card ids rather than indexes, so links
- * keep working as cards are added or reordered.
+ * A pool as a short URL-safe token for /share/{token}:
+ * version digit + 10 sorted 2-char card codes + the name, spaces as '~'.
+ * e.g. "2AAABACAD...MY~POOL" — about 35 chars at most.
  */
 export function encodeShare(p: SharedPool): string {
-  const b64 = btoa(`${cleanPoolName(p.name)}:${p.cards.join('.')}`);
-  return SHARE_VERSION + b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const codes = p.cards.map((id) => {
+    const c = CODE_OF.get(id);
+    if (c === undefined) throw new Error(`no share code for ${id}`);
+    return c;
+  }).sort((a, b) => a - b);
+  const cards = codes.map((c) => B64[c >> 6] + B64[c & 63]).join('');
+  return SHARE_VERSION + cards + cleanPoolName(p.name).replace(/ /g, '~');
 }
 
 /** The pool a share token names, or null if it's malformed or not a playable pool. */
 export function decodeShare(token: string): SharedPool | null {
-  if (!token.startsWith(SHARE_VERSION) || token.length > 400) return null;
-  let raw: string;
+  if (token[0] !== SHARE_VERSION || token.length < 1 + CARDS_LEN || token.length > 1 + CARDS_LEN + POOL_NAME_MAX * 3) return null;
+  const ids: string[] = [];
+  for (let i = 1; i < 1 + CARDS_LEN; i += CODE_LEN) {
+    const hi = B64.indexOf(token[i]), lo = B64.indexOf(token[i + 1]);
+    if (hi < 0 || lo < 0) return null;
+    const id = SHARE_CODES[(hi << 6) | lo];
+    if (!id) return null;
+    ids.push(id);
+  }
+  const cards = poolKingdom(ids);
+  let name: string;
   try {
-    raw = atob(token.slice(1).replace(/-/g, '+').replace(/_/g, '/'));
+    name = decodeURIComponent(token.slice(1 + CARDS_LEN)).replace(/~/g, ' ');
   } catch {
     return null;
   }
-  const at = raw.indexOf(':');
-  if (at < 0) return null;
-  const cards = poolKingdom(raw.slice(at + 1).split('.'));
-  return cards ? { name: cleanPoolName(raw.slice(0, at)), cards } : null;
+  return cards ? { name: cleanPoolName(name), cards } : null;
+}
+
+/** Pull a share token out of whatever was pasted: a full link, a bare path, or the token itself. */
+export function shareTokenFrom(text: string): string {
+  const t = text.trim();
+  const m = t.match(/\/share\/([^/?#\s]+)/);
+  return m ? m[1] : t;
 }
 
 export interface PresetPool extends SharedPool {

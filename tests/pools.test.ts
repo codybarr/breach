@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Lobby, type Conn } from '../server/lobby';
 import { CARDS, KINGDOM_POOL } from '../src/engine/cards';
 import { Game } from '../src/engine/game';
-import { POOL_SIZE, PRESET_POOLS, cleanPoolName, decodeShare, encodeShare, poolKingdom } from '../src/engine/pools';
+import { POOL_SIZE, PRESET_POOLS, SHARE_CODES, cleanPoolName, decodeShare, encodeShare, poolKingdom, shareTokenFrom } from '../src/engine/pools';
 import type { MatchStart, ServerMsg } from '../src/net/protocol';
 
 const TEN = KINGDOM_POOL.slice(-POOL_SIZE);
@@ -77,7 +77,8 @@ describe('custom card pools', () => {
   it('share tokens round-trip and are URL-safe', () => {
     for (const p of [...PRESET_POOLS, { name: 'odd name_-1', cards: TEN }]) {
       const token = encodeShare(p);
-      expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(token).toMatch(/^[A-Za-z0-9_~-]+$/);
+      expect(token.length).toBeLessThanOrEqual(1 + 20 + 14);
       const back = decodeShare(token)!;
       expect(back.name).toBe(cleanPoolName(p.name));
       expect(back.cards).toEqual(poolKingdom(p.cards));
@@ -91,5 +92,21 @@ describe('custom card pools', () => {
     expect(decodeShare(good.slice(0, -6))).toBeNull();
     expect(decodeShare('1!!!')).toBeNull();
     expect(decodeShare(encodeShare({ name: 'X', cards: TEN.slice(1) }))).toBeNull();
+  });
+
+  it('every program has a permanent share code', () => {
+    // Append-only: these first 53 must never move. Add new cards after them.
+    const frozen = 'fork overclock scriptkiddie firewall garbagecollector defrag packetsniffer trojan ddos botnet serverrack l2cache cryptominer backdoor patch antivirus phishing rootkit zeroday honeypot compiler recursion encryption helloworld loadbalancer gitstash intern rubberduck bugbounty cronjob backup raidarray exitscam container cloudcompute sudo orchestrator bruteforce worm sqlinjection keylogger bufferoverflow logicbomb socialengineering ransomware mitm twofactor captcha vpn watchdog airgap tripwire sandbox'.split(' ');
+    expect(SHARE_CODES.slice(0, frozen.length)).toEqual(frozen);
+    expect(new Set(SHARE_CODES).size).toBe(SHARE_CODES.length);
+    for (const id of KINGDOM_POOL) expect(SHARE_CODES, `${id} needs a share code`).toContain(id);
+  });
+
+  it('finds the token in a pasted link, path, or bare token', () => {
+    const t = encodeShare({ name: 'my pool', cards: TEN });
+    for (const text of [`https://breach.codybarr.dev/share/${t}`, ` http://192.168.1.4:8080/share/${t}?x=1 `, `/share/${t}`, t]) {
+      expect(shareTokenFrom(text)).toBe(t);
+    }
+    expect(decodeShare(shareTokenFrom(`look: https://x.dev/share/${t}`))!.name).toBe('MY POOL');
   });
 });
