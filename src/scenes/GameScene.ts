@@ -110,6 +110,8 @@ interface Floater { label: Label; vy: number; life: number; max: number }
 
 export interface GameSceneOpts {
   difficulty: Difficulty;
+  /** Local: a custom kingdom; absent = 10 random programs. */
+  kingdom?: string[] | null;
   onExit: () => void;
   /** Local: start a fresh match vs the AI. */
   onRestart: () => void;
@@ -192,7 +194,7 @@ export class GameScene implements SceneLike {
       const st = opts.net.start;
       this.me = st.seat;
       this.them = 1 - st.seat;
-      this.game = new Game({ seed: st.seed, names: st.names, aiFlags: [false, false] });
+      this.game = new Game({ seed: st.seed, names: st.names, aiFlags: [false, false], kingdom: st.kingdom });
       this.ai = null;
       this.net = { client: opts.net.client, room: st.room, token: st.token, lastResync: 0, applied: 0, peerUp: st.peerUp, peerDeadline: 0 };
       this.syncFromStart(st);
@@ -201,7 +203,7 @@ export class GameScene implements SceneLike {
       opts.net.client.onMessage = (m) => this.onNet(m);
       opts.net.client.onOpen = () => opts.net!.client.send({ t: 'rejoin', room: st.room, token: st.token });
     } else {
-      this.game = new Game({ names: ['YOU', 'GHOST'], aiFlags: [false, true] });
+      this.game = new Game({ names: ['YOU', 'GHOST'], aiFlags: [false, true], kingdom: opts.kingdom ?? undefined });
       this.ai = new AI(this.them, opts.difficulty);
     }
 

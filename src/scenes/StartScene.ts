@@ -5,6 +5,8 @@ import { ALL_CARDS, INDEX_CARDS } from '../engine/cards';
 import { compact, touch } from '../mobile';
 import { CardView } from '../render/cardView';
 import { CardInspector } from '../render/inspector';
+import { pools } from '../pools';
+import { PoolEditor } from './PoolEditor';
 import { RULES } from './reference';
 import { VH, VW, type SceneLike, type Stage } from '../render/stage';
 import { Button, COLOR, FONT, Label, Panel, TITLE_FONT, CanvasPlane } from '../render/ui';
@@ -26,15 +28,13 @@ const BOOT_LINES = [
   'ready.',
 ];
 
-const VOLUME_ROW = 5;
-
 const TITLE_Y = compact ? 720 : 680;
 const INDEX = compact
   ? { perPage: 14, s: 1.3, x: (col: number) => 155 + col * 215, y: (row: number) => 680 - row * 285, cols: 7 }
   : { perPage: 18, s: 0.95, x: (col: number) => 800 + (col - 2.5) * 165, y: (row: number) => 700 - row * 225, cols: 6 };
 const INDEX_PAGES = Math.ceil(ALL_CARDS.length / INDEX.perPage);
 
-interface MenuRow { label: () => string; run: () => void }
+interface MenuRow { label: () => string; run: () => void; adjust?: (dir: number) => void }
 
 export class StartScene implements SceneLike {
   root = new THREE.Group();
@@ -43,7 +43,8 @@ export class StartScene implements SceneLike {
   private options = new THREE.Group();
   private index = new THREE.Group();
   private rules = new THREE.Group();
-  private mode: 'menu' | 'options' | 'index' | 'rules' = 'menu';
+  private poolEditor: PoolEditor;
+  private mode: 'menu' | 'options' | 'index' | 'rules' | 'pools' = 'menu';
 
   private title: Label;
   private ghosts: Label[] = [];
@@ -51,6 +52,8 @@ export class StartScene implements SceneLike {
   private bootChars = 0;
   private buttons: Button[] = [];
   private labels: (() => string)[] = [];
+  /** What ←→ does on each menu row, if anything. */
+  private adjust: (((dir: number) => void) | undefined)[] = [];
   private optionButtons: Button[] = [];
   private optionLabels: (() => string)[] = [];
   private jackButton!: Button;
@@ -68,12 +71,14 @@ export class StartScene implements SceneLike {
   private indexButtons: Button[] = [];
   private rulesBack!: Button;
 
-  constructor(private stage: Stage, private opts: { difficulty: Difficulty; onStart: (d: Difficulty) => void; onLan: () => void }) {
+  constructor(private stage: Stage, private opts: { difficulty: Difficulty; onStart: (d: Difficulty) => void; onLan: () => void; openPools?: boolean }) {
     stage.bg.setIntensity(1);
     this.diffIdx = Math.max(0, DIFFICULTIES.findIndex((d) => d.id === opts.difficulty));
     this.root.add(this.menu, this.options, this.index, this.rules);
     this.inspector = new CardInspector(stage);
     this.root.add(this.inspector.root);
+    this.poolEditor = new PoolEditor(stage, this.inspector, () => this.leaveSubpage());
+    this.root.add(this.poolEditor.root);
 
     // Drifting background cards.
     for (let i = 0; i < 9; i++) {
@@ -106,11 +111,12 @@ export class StartScene implements SceneLike {
 
     // Menu.
     const jackIn: MenuRow = { label: () => 'JACK IN', run: () => this.startGame() };
-    const difficulty: MenuRow = { label: () => `DIFFICULTY: ${DIFFICULTIES[this.diffIdx].name}`, run: () => this.cycleDifficulty(1) };
+    const difficulty: MenuRow = { label: () => `DIFFICULTY: ${DIFFICULTIES[this.diffIdx].name}`, run: () => this.cycleDifficulty(1), adjust: (d) => this.cycleDifficulty(d) };
+    const pool: MenuRow = { label: () => `CARD POOL: ${pools.active().name}`, run: () => this.setMode('pools'), adjust: (d) => this.cyclePool(d) };
     const lan: MenuRow = { label: () => 'LAN MATCH', run: () => this.opts.onLan() };
     const cardIndex: MenuRow = { label: () => 'CARD INDEX', run: () => this.setMode('index') };
     const protocol: MenuRow = { label: () => 'PROTOCOL', run: () => this.setMode('rules') };
-    const volume: MenuRow = { label: () => `VOLUME: ${sfx.volume}`, run: () => this.stepVolume(sfx.volume >= 100 ? -100 : 10) };
+    const volume: MenuRow = { label: () => `VOLUME: ${sfx.volume}`, run: () => this.stepVolume(sfx.volume >= 100 ? -100 : 10), adjust: (d) => this.stepVolume(d * 10) };
     const more: MenuRow = { label: () => 'OPTIONS', run: () => this.setMode('options') };
     const back: MenuRow = { label: () => 'BACK', run: () => this.setMode('menu') };
 
@@ -121,13 +127,14 @@ export class StartScene implements SceneLike {
       group.add(b.mesh);
       return b;
     };
-    const rows = compact ? [jackIn, lan, more] : [jackIn, difficulty, lan, cardIndex, protocol, volume];
+    const rows = compact ? [jackIn, lan, more] : [jackIn, difficulty, pool, lan, cardIndex, protocol, volume];
     this.labels = rows.map((r) => r.label);
+    this.adjust = rows.map((r) => r.adjust);
     rows.forEach((r, i) => {
       const color = r === jackIn ? COLOR.green : COLOR.cyan;
       const b = compact
         ? new Button(620, 104, { label: '', color, fontSize: 36 }).at(800, 480 - i * 125, 20)
-        : new Button(420, 56, { label: '', color }).at(800, 480 - i * 70, 20);
+        : new Button(420, 56, { label: '', color }).at(800, 500 - i * 70, 20);
       addRow(this.menu, r, b);
       const prevHover = b.mesh.userData.onHover;
       b.mesh.userData.onHover = (on: boolean) => {
@@ -140,15 +147,15 @@ export class StartScene implements SceneLike {
       const head = new Label(800, 90, 'OPTIONS', { size: 80, font: TITLE_FONT, align: 'center', color: COLOR.green, glow: 18 });
       head.at(800, 780, 10);
       this.options.add(head.mesh);
-      const optionRows = [difficulty, cardIndex, protocol, volume, back];
+      const optionRows = [difficulty, pool, cardIndex, protocol, volume, back];
       this.optionLabels = optionRows.map((r) => r.label);
       optionRows.forEach((r, i) => {
-        const b = new Button(720, 92, { label: '', color: COLOR.cyan, fontSize: 32 }).at(800, 680 - i * 105, 20);
+        const b = new Button(720, 88, { label: '', color: COLOR.cyan, fontSize: 32 }).at(800, 690 - i * 100, 20);
         this.optionButtons.push(addRow(this.options, r, b));
       });
     }
     this.diffBlurb = new Label(500, 24, '', { size: 14, align: 'center', color: COLOR.mid, glow: 0 });
-    this.diffBlurb.at(800, 377, 20);
+    this.diffBlurb.at(800, 395, 20);
     if (!compact) this.menu.add(this.diffBlurb.mesh);
     this.refreshDifficulty();
 
@@ -163,7 +170,7 @@ export class StartScene implements SceneLike {
 
     this.buildIndex();
     this.buildRules();
-    this.setMode('menu');
+    this.setMode(opts.openPools ? 'pools' : 'menu');
     this.setFocus(0, false);
     sfx.boot();
   }
@@ -182,6 +189,11 @@ export class StartScene implements SceneLike {
     this.refreshDifficulty();
   }
 
+  private cyclePool(dir: number) {
+    pools.cycle(dir);
+    this.refreshDifficulty();
+  }
+
   private stepVolume(delta: number) {
     sfx.volume += delta;
     this.setFocus(this.focus, false);
@@ -190,7 +202,8 @@ export class StartScene implements SceneLike {
   private refreshDifficulty() {
     const d = DIFFICULTIES[this.diffIdx];
     this.diffButton.set({ color: d.id === 'hard' ? COLOR.red : d.id === 'easy' ? COLOR.green : COLOR.amber, sub: compact ? d.blurb : undefined });
-    if (compact) this.jackButton.set({ sub: `VS ${d.name}` });
+    const pool = pools.active();
+    if (compact) this.jackButton.set({ sub: `VS ${d.name}${pool.kingdom ? ` · ${pool.name}` : ''}` });
     this.setFocus(this.focus, false);
     this.diffBlurb.set(`< ${d.blurb} >`);
   }
@@ -207,6 +220,9 @@ export class StartScene implements SceneLike {
     this.options.visible = m === 'options';
     this.index.visible = m === 'index';
     this.rules.visible = m === 'rules';
+    this.poolEditor.root.visible = m === 'pools';
+    if (m === 'pools') this.poolEditor.show();
+    if (m === 'menu' || m === 'options') this.refreshDifficulty();
     for (const d of this.drift) d.v.group.visible = m === 'menu' || m === 'options';
     if (m === 'index') this.layoutIndex();
     this.stage.pulseGlitch(0.35);
@@ -309,6 +325,7 @@ export class StartScene implements SceneLike {
   hitTargets(): THREE.Object3D[] {
     if (this.mode === 'menu') return this.buttons.map((b) => b.mesh);
     if (this.mode === 'options') return this.optionButtons.map((b) => b.mesh);
+    if (this.mode === 'pools') return this.poolEditor.hitTargets();
     if (this.mode === 'index') {
       const cards = this.indexCards.map((c) => c.face);
       return this.inspector.open ? [...this.inspector.hitTargets(), ...cards] : [...this.indexButtons.map((b) => b.mesh), ...cards];
@@ -318,6 +335,10 @@ export class StartScene implements SceneLike {
 
   onKey(e: KeyboardEvent) {
     if (e.key === 'm' || e.key === 'M') { sfx.muted = !sfx.muted; return; }
+    if (this.mode === 'pools') {
+      this.poolEditor.onKey(e);
+      return;
+    }
     if (this.mode !== 'menu') {
       if (e.key === 'Escape' || e.key === 'Backspace') {
         if (this.mode === 'options') this.setMode('menu');
@@ -329,10 +350,11 @@ export class StartScene implements SceneLike {
     if (e.key === 'ArrowDown') this.setFocus(this.focus + 1);
     else if (e.key === 'ArrowUp') this.setFocus(this.focus - 1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      const dir = e.key === 'ArrowLeft' ? -1 : 1;
-      if (this.focus === VOLUME_ROW) this.stepVolume(dir * 10);
-      else this.cycleDifficulty(dir);
-      sfx.click();
+      const adjust = this.adjust[this.focus];
+      if (adjust) {
+        adjust(e.key === 'ArrowLeft' ? -1 : 1);
+        sfx.click();
+      }
     } else if (e.key === 'Enter' || e.key === ' ') {
       sfx.click();
       this.buttons[this.focus].onClick();
@@ -373,6 +395,7 @@ export class StartScene implements SceneLike {
       d.v.update(dt, t);
     }
     for (const c of this.indexCards) c.update(dt, t);
-    this.inspector.update(dt, t, null);
+    if (this.mode === 'pools') this.poolEditor.update(dt, t);
+    else this.inspector.update(dt, t, null);
   }
 }

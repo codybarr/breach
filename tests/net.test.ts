@@ -28,7 +28,7 @@ class FakeClient implements Conn {
     if (m.t === 'start') {
       this.start = m;
       this.seat = m.seat;
-      if (!this.game) this.game = new Game({ seed: m.seed, names: m.names, aiFlags: [false, false] });
+      if (!this.game) this.game = new Game({ seed: m.seed, names: m.names, aiFlags: [false, false], kingdom: m.kingdom });
       for (const { seat, action } of m.log.slice(this.applied)) applyAction(this.game, seat, action);
       this.applied = Math.max(this.applied, m.log.length);
     }

@@ -1,4 +1,5 @@
 import { Game } from '../src/engine/game';
+import { cleanPoolName, poolKingdom } from '../src/engine/pools';
 import { applyAction, isAction, type SeatedAction } from '../src/net/actions';
 import { GRACE_MS, SERVER_IDLE_MS, cleanName, type ClientMsg, type MatchStart, type RoomInfo, type ServerMsg } from '../src/net/protocol';
 
@@ -25,6 +26,9 @@ interface Room {
   tokens: [string, string | null];
   conns: [Conn | null, Conn | null];
   seed: number;
+  /** Host's custom kingdom and its name; null = random from the seed. */
+  kingdom: string[] | null;
+  poolName: string | null;
   game: Game | null; // null while waiting for a guest
   log: SeatedAction[];
   graceTimers: [unknown, unknown];
@@ -77,7 +81,7 @@ export class Lobby {
         break;
       }
       case 'list': this.browsers.add(conn); conn.send(this.roomList()); break;
-      case 'host': this.host(conn, cleanName(msg.name)); break;
+      case 'host': this.host(conn, cleanName(msg.name), msg.pool); break;
       case 'join': this.join(conn, String(msg.room), cleanName(msg.name)); break;
       case 'leave': this.leave(conn); break;
       case 'rejoin': this.rejoin(conn, String(msg.room), String(msg.token)); break;
@@ -139,7 +143,7 @@ export class Lobby {
 
   private roomList(): ServerMsg {
     const rooms: RoomInfo[] = [];
-    for (const r of this.rooms.values()) if (!r.game) rooms.push({ id: r.id, host: r.names[0] });
+    for (const r of this.rooms.values()) if (!r.game) rooms.push({ id: r.id, host: r.names[0], ...(r.poolName ? { pool: r.poolName } : {}) });
     return { t: 'rooms', rooms };
   }
 
@@ -148,14 +152,25 @@ export class Lobby {
     for (const c of this.browsers) c.send(msg);
   }
 
-  private host(conn: Conn, name: string) {
+  private host(conn: Conn, name: string, pool: unknown) {
+    let kingdom: string[] | null = null;
+    let poolName: string | null = null;
+    if (pool !== undefined && pool !== null) {
+      const p = pool as { name?: unknown; cards?: unknown };
+      kingdom = typeof p === 'object' ? poolKingdom(p.cards) : null;
+      if (!kingdom) {
+        conn.send({ t: 'error', msg: 'invalid card pool' });
+        return;
+      }
+      poolName = cleanPoolName(p.name);
+    }
     this.leave(conn);
     let id = '';
     do id = Array.from({ length: 4 }, () => ID_CHARS[Math.floor(Math.random() * ID_CHARS.length)]).join('');
     while (this.rooms.has(id));
     const room: Room = {
       id, names: [name, null], tokens: [crypto.randomUUID(), null], conns: [conn, null],
-      seed: (Math.random() * 2 ** 31) | 0, game: null, log: [],
+      seed: (Math.random() * 2 ** 31) | 0, kingdom, poolName, game: null, log: [],
       graceTimers: [null, null], graceEnds: [0, 0], cleanup: null,
     };
     this.rooms.set(id, room);
@@ -178,7 +193,7 @@ export class Lobby {
     room.names[1] = name;
     room.tokens[1] = crypto.randomUUID();
     room.conns[1] = conn;
-    room.game = new Game({ seed: room.seed, names: [room.names[0], name], aiFlags: [false, false] });
+    room.game = new Game({ seed: room.seed, names: [room.names[0], name], aiFlags: [false, false], kingdom: room.kingdom ?? undefined });
     room.game.events.length = 0;
     this.seatOf.set(conn, { room, seat: 1 });
     this.browsers.delete(conn);
@@ -226,6 +241,7 @@ export class Lobby {
     return {
       t: 'start', room: room.id, token: room.tokens[seat]!, seat, seed: room.seed,
       names: [room.names[0], room.names[1]!], log: room.log, peerUp,
+      ...(room.kingdom ? { kingdom: room.kingdom } : {}),
       graceMs: peerUp ? undefined : Math.max(0, room.graceEnds[other] - this.now()),
     };
   }

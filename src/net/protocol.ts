@@ -11,6 +11,14 @@ export const SERVER_IDLE_MS = 20_000;
 export interface RoomInfo {
   id: string;
   host: string;
+  /** Name of the host's custom card pool; absent = ALL (10 random programs). */
+  pool?: string;
+}
+
+/** A host's custom pool: exactly POOL_SIZE program ids. */
+export interface HostPool {
+  name: string;
+  cards: string[];
 }
 
 /** Everything a client needs to (re)build a match: same seed + same actions = same game. */
@@ -21,6 +29,8 @@ export interface MatchStart {
   seat: number;
   seed: number;
   names: [string, string];
+  /** The host's custom kingdom; absent = picked at random from the seed. */
+  kingdom?: string[];
   log: SeatedAction[];
   /** Whether the opponent is currently connected. */
   peerUp: boolean;
@@ -30,7 +40,7 @@ export interface MatchStart {
 
 export type ClientMsg =
   | { t: 'list' }
-  | { t: 'host'; name: string }
+  | { t: 'host'; name: string; pool?: HostPool }
   | { t: 'join'; room: string; name: string }
   | { t: 'leave' }
   | { t: 'rejoin'; room: string; token: string }

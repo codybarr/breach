@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { sfx } from '../audio/sfx';
 import { compact, promptText, touch } from '../mobile';
 import { NetClient, handle, session } from '../net/client';
+import { pools } from '../pools';
 import { cleanName, type MatchStart, type RoomInfo, type ServerMsg } from '../net/protocol';
 import { VH, type SceneLike, type Stage } from '../render/stage';
 import { Button, COLOR, Label, TITLE_FONT } from '../render/ui';
@@ -17,9 +18,10 @@ const LAYOUT = compact
     fitHeight: 760,
     title: { y: 775, size: 80 },
     status: { y: 700, w: 1400, h: 36, size: 24 },
-    handle: leftColumn(565),
-    host: leftColumn(435),
-    note: { x: 430, y: 345, w: 760, h: 34, size: 21 },
+    handle: leftColumn(590),
+    pool: leftColumn(480),
+    host: leftColumn(370),
+    note: { x: 430, y: 285, w: 760, h: 34, size: 21 },
     head: { x: 1180, y: 650, h: 36, size: 26 },
     empty: { x: 1180, y: 565, w: 640, h: 34, size: 22 },
     row: (i: number): Slot => ({ x: 1180, y: 565 - i * 105, w: 640, h: 92, fontSize: 30 }),
@@ -29,12 +31,13 @@ const LAYOUT = compact
     fitHeight: VH,
     title: { y: 806, size: 76 },
     status: { y: 744, w: 900, h: 26, size: 15 },
-    handle: { x: 800, y: 640, w: 460, h: 50 } as Slot,
-    host: { x: 800, y: 570, w: 460, h: 50 } as Slot,
-    note: { x: 800, y: 523, w: 700, h: 24, size: 14 },
-    head: { x: 800, y: 470, h: 26, size: 16 },
-    empty: { x: 800, y: 404, w: 600, h: 24, size: 14 },
-    row: (i: number): Slot => ({ x: 800, y: 404 - i * 62, w: 460, h: 50 }),
+    handle: { x: 800, y: 655, w: 460, h: 50 } as Slot,
+    pool: { x: 800, y: 595, w: 460, h: 50 } as Slot,
+    host: { x: 800, y: 535, w: 460, h: 50 } as Slot,
+    note: { x: 800, y: 492, w: 700, h: 24, size: 14 },
+    head: { x: 800, y: 448, h: 26, size: 16 },
+    empty: { x: 800, y: 388, w: 600, h: 24, size: 14 },
+    row: (i: number): Slot => ({ x: 800, y: 388 - i * 60, w: 460, h: 50 }),
     back: { x: 800, y: 70, w: 460, h: 50 } as Slot,
   };
 const HANDLE_MAX = 12;
@@ -48,6 +51,7 @@ export class LobbyScene implements SceneLike {
   private hostNote: Label;
   private empty: Label;
   private handleBtn: Button;
+  private poolBtn: Button;
   private hostBtn: Button;
   private backBtn: Button;
   private rowBtns: Button[] = [];
@@ -69,6 +73,7 @@ export class LobbyScene implements SceneLike {
     this.status.at(800, LAYOUT.status.y, 10);
 
     this.handleBtn = this.button(LAYOUT.handle, COLOR.cyan, () => (touch ? this.editHandle() : this.setFocus(0)));
+    this.poolBtn = this.button(LAYOUT.pool, COLOR.cyan, () => this.cyclePool(1));
     this.hostBtn = this.button(LAYOUT.host, COLOR.green, () => this.toggleHost());
     this.hostNote = new Label(LAYOUT.note.w, LAYOUT.note.h, '', { size: LAYOUT.note.size, align: 'center', color: COLOR.amber, glow: 4 });
     this.hostNote.at(LAYOUT.note.x, LAYOUT.note.y, 10);
@@ -84,7 +89,7 @@ export class LobbyScene implements SceneLike {
     }
     this.backBtn = this.button(LAYOUT.back, COLOR.cyan, () => this.back());
 
-    const help = new Label(760, 24, '[↑↓] select   [ENTER] execute   type to edit handle   [ESC] back',
+    const help = new Label(760, 24, '[↑↓] select   [←→] pool   [ENTER] execute   type to edit handle   [ESC] back',
       { size: 13, align: 'right', color: COLOR.dim, glow: 0 });
     help.at(1200, 24, 10);
     this.root.add(title.mesh, this.status.mesh, this.hostNote.mesh, head.mesh, this.empty.mesh);
@@ -118,7 +123,7 @@ export class LobbyScene implements SceneLike {
   }
 
   private targets(): Button[] {
-    return [this.handleBtn, this.hostBtn, ...this.rowBtns.filter((b) => b.mesh.visible), this.backBtn];
+    return [this.handleBtn, this.poolBtn, this.hostBtn, ...this.rowBtns.filter((b) => b.mesh.visible), this.backBtn];
   }
 
   private editHandle() {
@@ -132,6 +137,13 @@ export class LobbyScene implements SceneLike {
         this.refresh();
       },
     });
+  }
+
+  /** The host picks the pool; joining plays whatever the host chose. */
+  private cyclePool(dir: number) {
+    if (this.hosting) return;
+    pools.cycle(dir);
+    this.refresh();
   }
 
   private setFocus(i: number, sound = false) {
@@ -151,6 +163,11 @@ export class LobbyScene implements SceneLike {
     const editing = !touch && f === this.handleBtn && !this.hosting;
     const cursor = editing && Math.floor(this.age * 2.5) % 2 ? '█' : ' ';
     this.handleBtn.set({ label: mark(this.handleBtn, `HANDLE: ${this.name}${editing ? cursor : ' '}`), enabled: !this.hosting, sub: compact ? 'tap to change' : undefined });
+    this.poolBtn.set({
+      label: mark(this.poolBtn, `CARD POOL: ${pools.active().name}`),
+      enabled: !this.hosting,
+      sub: compact ? 'tap to change · edit pools from the menu' : undefined,
+    });
     this.hostBtn.set({
       label: mark(this.hostBtn, this.hosting ? 'CANCEL HOSTING' : 'HOST SESSION'),
       color: this.hosting ? COLOR.red : COLOR.green,
@@ -165,7 +182,7 @@ export class LobbyScene implements SceneLike {
     this.rowBtns.forEach((b, i) => {
       const r = others[i];
       b.mesh.visible = !!r && up;
-      if (r) b.set({ label: mark(b, `JACK INTO ${r.host} [${r.id}]`), enabled: !this.hosting });
+      if (r) b.set({ label: mark(b, `JACK INTO ${r.host} [${r.id}]`), sub: `pool: ${r.pool ?? 'ALL'}`, enabled: !this.hosting });
     });
     this.empty.set(!up ? '' : others.length ? '' : 'no open sessions on this network');
 
@@ -212,7 +229,8 @@ export class LobbyScene implements SceneLike {
       this.net.send({ t: 'leave' });
       this.hosting = null;
     } else {
-      this.net.send({ t: 'host', name: this.name });
+      const pool = pools.active();
+      this.net.send({ t: 'host', name: this.name, ...(pool.kingdom ? { pool: { name: pool.name, cards: pool.kingdom } } : {}) });
     }
     this.refresh();
   }
@@ -250,10 +268,13 @@ export class LobbyScene implements SceneLike {
     }
     if (e.key === 'ArrowDown') this.setFocus(this.focus + 1, true);
     else if (e.key === 'ArrowUp') this.setFocus(this.focus - 1, true);
-    else if (e.key === 'Escape') this.back();
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && f === this.poolBtn) {
+      sfx.click();
+      this.cyclePool(e.key === 'ArrowLeft' ? -1 : 1);
+    } else if (e.key === 'Escape') this.back();
     else if (e.key === 'Enter' && f.opts.enabled !== false) {
       sfx.click();
-      if (f === this.handleBtn) this.setFocus(1);
+      if (f === this.handleBtn) this.setFocus(this.targets().indexOf(this.hostBtn));
       else f.onClick();
     }
   }
