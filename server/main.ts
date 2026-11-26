@@ -6,6 +6,7 @@
 import { networkInterfaces } from 'node:os';
 import { join, normalize, sep } from 'node:path';
 import { Lobby, type Conn } from './lobby';
+import { sharePageHtml, sharePageToken } from './og';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const DIST = normalize(join(import.meta.dir, '..', 'dist'));
@@ -28,6 +29,11 @@ Bun.serve<{ conn: Conn | null }>({
       rel = decodeURIComponent(url.pathname);
     } catch {
       return new Response('bad path', { status: 400 });
+    }
+    const page = sharePageToken(url.pathname);
+    if (page) {
+      const html = sharePageHtml(await Bun.file(join(DIST, 'index.html')).text(), page, url.origin);
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
     if (rel.endsWith('/')) rel += 'index.html';
     const path = normalize(join(DIST, rel));

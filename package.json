@@ -13,7 +13,8 @@
     "server": "bun server/main.ts",
     "serve": "vite build && bun server/main.ts",
     "cf:dev": "vite build && wrangler dev",
-    "deploy": "bun run build && wrangler deploy"
+    "deploy": "bun run build && wrangler deploy",
+    "og": "bun scripts/og-assets.ts"
   },
   "dependencies": {
     "three": "^0.187.0"

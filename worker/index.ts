@@ -6,6 +6,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { Lobby, type Conn } from '../server/lobby';
+import { sharePageHtml, sharePageToken } from '../server/og';
 
 interface Env {
   LOBBY: DurableObjectNamespace<LobbyDO>;
@@ -21,9 +22,18 @@ export default {
       // One global lobby, so everyone sees the same room list.
       return env.LOBBY.get(env.LOBBY.idFromName('global')).fetch(req);
     }
+    const page = sharePageToken(url.pathname);
+    if (page) return sharePage(req, env, page);
     return env.ASSETS.fetch(req);
   },
 } satisfies ExportedHandler<Env>;
+
+/** The SPA shell, with this pool's link-preview tags so crawlers get a proper card. */
+async function sharePage(req: Request, env: Env, token: string): Promise<Response> {
+  const shell = await env.ASSETS.fetch(new Request(new URL('/', req.url)));
+  const html = sharePageHtml(await shell.text(), token, new URL(req.url).origin);
+  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+}
 
 /**
  * Holds every room in memory. Sockets are accepted without hibernation so the
